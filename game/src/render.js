@@ -1,352 +1,252 @@
-// Canvas rendering: a floodlit rink seen from above. The ice, house and
-// lines are pre-rendered once (pebbled texture, painted rings); stones,
-// brush trails, sweepers and the HUD are drawn every frame.
+// Multi-style Canvas 2D renderer uniting curated art worlds, 5-stage throw VFX,
+// style-matched curling stones/sweepers, atmospheric lighting & integrated HUDs.
 
-import { SHEET, STONE, TEAMS, VIEW, STONES_PER_TEAM } from './config.js';
+import { SHEET, STONE, TEAMS, VIEW } from './config.js';
+import { themeForState } from './themes.js';
+import { getWorldCanvas, drawSidelines, drawAtmosphere, resetWorldCaches, PX_SCALE } from './art-worlds.js';
+import { drawHUD, drawTitleOverlay, drawScoredOverlay, getThemeSwatchHit } from './hud.js';
+import { drawChargeVortex, drawReleaseBursts, drawMotionTrails, drawSweptTrail, drawImpactsAndParticles, drawVictoryBeams } from './vfx.js';
+import { drawPixelText } from './pixel-font.js';
 
-export const SCALE = 58.4;                 // pixels per metre
-export const ORIGIN = { x: 56, y: 392 };   // screen position of (0, 0)
+export const SCALE = 60.6;
+export const ORIGIN = { x: 34, y: 368 };
 export const sx = (x) => ORIGIN.x + x * SCALE;
 export const sy = (y) => ORIGIN.y + y * SCALE;
 export const wx = (px) => (px - ORIGIN.x) / SCALE;
 export const wy = (py) => (py - ORIGIN.y) / SCALE;
+export { getThemeSwatchHit };
 
-let iceLayer = null;
+let pixelStoneSprites = null;
 
-function buildIce() {
-  const c = document.createElement('canvas');
-  c.width = VIEW.width; c.height = VIEW.height;
+export function resetRenderCaches() {
+  resetWorldCaches();
+  pixelStoneSprites = null;
+}
+
+function buildPixelStoneSprite(teamId) {
+  const c = document.createElement('canvas'); c.width = 9; c.height = 9;
   const g = c.getContext('2d');
-
-  // Arena: deep blue boards and a dim crowd beyond the sheet.
-  const bg = g.createLinearGradient(0, 0, 0, VIEW.height);
-  bg.addColorStop(0, '#0a1526'); bg.addColorStop(0.5, '#10233f'); bg.addColorStop(1, '#081120');
-  g.fillStyle = bg; g.fillRect(0, 0, VIEW.width, VIEW.height);
-  let seed = 42;
-  const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-  for (let i = 0; i < 900; i++) {
-    const x = rand() * VIEW.width;
-    const top = rand() < 0.5;
-    const y = top ? 118 + rand() * 96 : 552 + rand() * 60;
-    g.fillStyle = `hsla(${210 + rand() * 140}, 35%, ${26 + rand() * 30}%, 0.5)`;
-    g.beginPath(); g.arc(x, y, 2.4 + rand() * 2.2, 0, 7); g.fill();
-  }
-
-  const left = sx(0), right = sx(SHEET.length);
-  const top = sy(-SHEET.halfWidth), bottom = sy(SHEET.halfWidth);
-  // Sheet shadow and boards.
-  g.fillStyle = 'rgba(0,0,0,0.55)';
-  g.beginPath(); g.roundRect(left - 14, top - 8, right - left + 28, bottom - top + 30, 18); g.fill();
-  g.fillStyle = '#1d3a5f';
-  g.beginPath(); g.roundRect(left - 12, top - 12, right - left + 24, bottom - top + 24, 16); g.fill();
-  g.fillStyle = '#f4b41a';
-  g.fillRect(left - 12, top - 12, right - left + 24, 4);
-  g.fillRect(left - 12, bottom + 8, right - left + 24, 4);
-
-  // Ice with a lengthwise sheen.
-  const ice = g.createLinearGradient(left, top, right, bottom);
-  ice.addColorStop(0, '#dcecf7'); ice.addColorStop(0.45, '#eef6fc');
-  ice.addColorStop(0.75, '#e2eff9'); ice.addColorStop(1, '#d4e6f4');
-  g.fillStyle = ice;
-  g.beginPath(); g.roundRect(left, top, right - left, bottom - top, 8); g.fill();
-  g.save();
-  g.beginPath(); g.roundRect(left, top, right - left, bottom - top, 8); g.clip();
-  // Pebble: thousands of frozen droplets catching the light.
-  for (let i = 0; i < 5200; i++) {
-    const x = left + rand() * (right - left);
-    const y = top + rand() * (bottom - top);
-    g.fillStyle = rand() < 0.5 ? 'rgba(255,255,255,0.35)' : 'rgba(140,175,205,0.28)';
-    g.beginPath(); g.arc(x, y, 0.8 + rand() * 1.3, 0, 7); g.fill();
-  }
-  // Skate scuffs along the playing lanes.
-  g.strokeStyle = 'rgba(160,195,225,0.35)'; g.lineWidth = 1;
-  for (let i = 0; i < 90; i++) {
-    const y = top + rand() * (bottom - top);
-    const x = left + rand() * (right - left) * 0.8;
-    g.beginPath(); g.moveTo(x, y); g.lineTo(x + 40 + rand() * 160, y + (rand() - 0.5) * 6); g.stroke();
-  }
-
-  const line = (x, colour, width, dash = []) => {
-    g.strokeStyle = colour; g.lineWidth = width; g.setLineDash(dash);
-    g.beginPath(); g.moveTo(sx(x), top + 4); g.lineTo(sx(x), bottom - 4); g.stroke();
-    g.setLineDash([]);
-  };
-  // House rings, painted under the ice.
-  const rings = [
-    [SHEET.houseR[0], '#2b6cb0'], [SHEET.houseR[1], '#f7fafc'],
-    [SHEET.houseR[2], '#c53030'], [SHEET.houseR[3], '#f7fafc'],
+  const map = [
+    '..GGGGG..', '.GMMMMMG.', 'GMCCCCCMG', 'GMCLCCCMG', 'GMCWWWHMG',
+    'GMCCCMCMG', 'GMCCCCCMG', '.GDDDDDG.', '..GGGGG..',
   ];
-  for (const [r, colour] of rings) {
-    const grad = g.createRadialGradient(sx(SHEET.teeX) - r * SCALE * 0.3, sy(0) - r * SCALE * 0.3, r * SCALE * 0.1,
-      sx(SHEET.teeX), sy(0), r * SCALE);
-    grad.addColorStop(0, colour); grad.addColorStop(1, shade(colour, -18));
-    g.fillStyle = grad;
-    g.beginPath(); g.arc(sx(SHEET.teeX), sy(0), r * SCALE, 0, 7); g.fill();
-  }
-  g.strokeStyle = 'rgba(20,50,90,0.35)'; g.lineWidth = 1.5;
-  for (const r of SHEET.houseR) { g.beginPath(); g.arc(sx(SHEET.teeX), sy(0), r * SCALE, 0, 7); g.stroke(); }
-
-  line(SHEET.hackX, 'rgba(90,120,160,0.5)', 2);
-  line(SHEET.hogX, '#c53030', 5);
-  line(SHEET.teeX - SHEET.houseR[0], 'rgba(90,120,160,0.45)', 2, [7, 7]); // guard zone edge
-  line(SHEET.teeX, 'rgba(30,60,100,0.55)', 2);
-  line(SHEET.backX, '#2b6cb0', 4);
-  // Centre line.
-  g.strokeStyle = 'rgba(90,130,175,0.5)'; g.lineWidth = 2;
-  g.beginPath(); g.moveTo(left + 6, sy(0)); g.lineTo(right - 6, sy(0)); g.stroke();
-  // The hack: two footholds.
-  g.fillStyle = '#33475f';
-  for (const dy of [-0.16, 0.16]) {
-    g.beginPath(); g.roundRect(sx(SHEET.hackX) - 16, sy(dy) - 5, 30, 10, 4); g.fill();
-  }
-  g.restore();
-
-  // Labels burned into the boards.
-  g.font = '700 13px system-ui, sans-serif'; g.textAlign = 'center';
-  g.fillStyle = 'rgba(190,220,250,0.75)';
-  g.fillText('HOG LINE', sx(SHEET.hogX), top - 20);
-  g.fillText('THE HOUSE', sx(SHEET.teeX), top - 20);
-  g.fillText('BACK LINE', sx(SHEET.backX), top - 20);
+  const pal = teamId === 0
+    ? { G: '#191830', M: '#9ec0db', D: '#4a6484', C: '#e63946', L: '#ff8a94', W: '#edf7ff', H: '#8c1824' }
+    : { G: '#191830', M: '#9ec0db', D: '#4a6484', C: '#ffae42', L: '#ffe68c', W: '#edf7ff', H: '#8f5808' };
+  for (let y = 0; y < 9; y++) for (let x = 0; x < 9; x++) if (map[y][x] !== '.') { g.fillStyle = pal[map[y][x]]; g.fillRect(x, y, 1, 1); }
   return c;
 }
 
-function shade(hex, amt) {
-  const n = parseInt(hex.slice(1), 16);
-  const r = Math.max(0, Math.min(255, (n >> 16) + amt));
-  const gg = Math.max(0, Math.min(255, ((n >> 8) & 0xff) + amt));
-  const b = Math.max(0, Math.min(255, (n & 0xff) + amt));
-  return `rgb(${r},${gg},${b})`;
-}
-
-function drawStone(g, s, counting) {
+function drawStone(g, s, themeId, counting, rank, time) {
   const x = sx(s.x), y = sy(s.y), r = STONE.radius * SCALE;
   const team = TEAMS[s.team];
-  // Contact shadow.
-  g.fillStyle = 'rgba(25,55,90,0.35)';
-  g.beginPath(); g.ellipse(x + 3, y + 5, r * 1.02, r * 0.92, 0, 0, 7); g.fill();
-  if (counting) {
-    g.strokeStyle = 'rgba(255,215,64,0.95)'; g.lineWidth = 3;
-    g.setLineDash([6, 5]);
-    g.beginPath(); g.arc(x, y, r + 6, performance.now() / 700, performance.now() / 700 + 7); g.stroke();
-    g.setLineDash([]);
-  }
-  // Granite body.
-  const body = g.createRadialGradient(x - r * 0.4, y - r * 0.45, r * 0.15, x, y, r);
-  body.addColorStop(0, '#fdfefe'); body.addColorStop(0.55, '#c9d4de'); body.addColorStop(1, '#7e93a6');
-  g.fillStyle = body;
-  g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
-  g.strokeStyle = 'rgba(70,95,120,0.8)'; g.lineWidth = 1.4; g.stroke();
-  // Running band speckle.
-  g.fillStyle = 'rgba(90,115,140,0.5)';
-  for (let i = 0; i < 7; i++) {
-    const a = s.angle + i * 2.4;
-    g.beginPath(); g.arc(x + Math.cos(a) * r * 0.78, y + Math.sin(a) * r * 0.78, 1.3, 0, 7); g.fill();
-  }
-  // Coloured cap and handle, rotating with the stone's spin.
-  const cap = g.createRadialGradient(x - r * 0.25, y - r * 0.3, r * 0.1, x, y, r * 0.72);
-  cap.addColorStop(0, team.light); cap.addColorStop(0.6, team.colour); cap.addColorStop(1, team.dark);
-  g.fillStyle = cap;
-  g.beginPath(); g.arc(x, y, r * 0.7, 0, 7); g.fill();
-  g.save();
-  g.translate(x, y); g.rotate(s.angle);
-  g.fillStyle = 'rgba(255,255,255,0.92)';
-  g.beginPath(); g.roundRect(-r * 0.52, -r * 0.17, r * 1.04, r * 0.34, r * 0.17); g.fill();
-  g.fillStyle = team.dark;
-  g.beginPath(); g.roundRect(-r * 0.52, -r * 0.17, r * 0.3, r * 0.34, r * 0.15); g.fill();
-  g.restore();
-  g.fillStyle = 'rgba(255,255,255,0.75)';
-  g.beginPath(); g.ellipse(x - r * 0.38, y - r * 0.48, r * 0.3, r * 0.16, -0.6, 0, 7); g.fill();
-}
 
-function drawSweeper(g, x, y, team, phase, flip) {
-  // A little skip with a broom, scrubbing the ice ahead of the stone.
-  const bob = Math.sin(phase * 14) * 3;
-  g.save(); g.translate(x, y + bob * 0.3); g.scale(1, flip);
-  g.fillStyle = 'rgba(25,55,90,0.3)';
-  g.beginPath(); g.ellipse(0, 16, 15, 5, 0, 0, 7); g.fill();
-  g.strokeStyle = '#22364f'; g.lineWidth = 5; g.lineCap = 'round';
-  g.beginPath(); g.moveTo(0, 2); g.lineTo(-7, 15); g.moveTo(0, 2); g.lineTo(8, 14); g.stroke();
-  g.strokeStyle = TEAMS[team].colour; g.lineWidth = 8;
-  g.beginPath(); g.moveTo(0, -12); g.lineTo(2, 3); g.stroke();
-  g.fillStyle = '#f2c9a0';
-  g.beginPath(); g.arc(1, -19, 6.5, 0, 7); g.fill();
-  g.fillStyle = TEAMS[team].dark;
-  g.beginPath(); g.arc(1, -21, 6.5, Math.PI, 7); g.fill();
-  const brushX = 20 + Math.sin(phase * 14) * 7;
-  g.strokeStyle = '#8a6b42'; g.lineWidth = 3.5;
-  g.beginPath(); g.moveTo(3, -6); g.lineTo(brushX, 13); g.stroke();
-  g.fillStyle = '#e8b93c';
-  g.beginPath(); g.roundRect(brushX - 4, 11, 17, 7, 3); g.fill();
-  g.restore();
-}
-
-function panel(g, x, y, w, h, fill = 'rgba(10,24,44,0.88)') {
-  g.fillStyle = fill;
-  g.beginPath(); g.roundRect(x, y, w, h, 14); g.fill();
-  g.strokeStyle = 'rgba(130,180,230,0.35)'; g.lineWidth = 1.5; g.stroke();
-}
-
-function drawHUD(g, st) {
-  panel(g, 24, 16, VIEW.width - 48, 92);
-  g.textBaseline = 'middle';
-  // Title block.
-  g.textAlign = 'left';
-  g.fillStyle = '#eaf4ff'; g.font = '800 27px system-ui, sans-serif';
-  g.fillText('BUTTON & BROOM', 48, 46);
-  g.fillStyle = '#8fb8dd'; g.font = '600 14px system-ui, sans-serif';
-  g.fillText(`END ${st.end}  ·  ONE-END MATCH`, 48, 76);
-
-  // Team cards with stones remaining and the hammer.
-  const card = (team, cx) => {
-    const t = TEAMS[team];
-    const active = st.turn === team && (st.phase === 'aim' || st.phase === 'charging' || st.phase === 'sliding' || st.phase === 'ai');
-    panel(g, cx, 28, 300, 68, active ? 'rgba(24,52,88,0.95)' : 'rgba(13,30,54,0.9)');
-    if (active) { g.strokeStyle = t.colour; g.lineWidth = 2.5; g.beginPath(); g.roundRect(cx, 28, 300, 68, 14); g.stroke(); }
-    g.fillStyle = t.colour;
-    g.beginPath(); g.arc(cx + 30, 62, 15, 0, 7); g.fill();
-    g.fillStyle = '#fff'; g.beginPath(); g.roundRect(cx + 20, 58, 20, 7, 3); g.fill();
-    g.textAlign = 'left'; g.fillStyle = '#eaf4ff'; g.font = '800 21px system-ui, sans-serif';
-    g.fillText(t.name, cx + 56, 50);
-    g.font = '600 13px system-ui, sans-serif'; g.fillStyle = '#9fc3e6';
-    g.fillText(st.hammer === team ? '🔨 HAMMER — last stone' : 'throws first', cx + 56, 76);
-    // Stones left as pips.
-    for (let i = 0; i < STONES_PER_TEAM; i++) {
-      const px = cx + 196 + (i % 4) * 24, py = 46 + Math.floor(i / 4) * 26;
-      g.globalAlpha = i < STONES_PER_TEAM - st.thrown[team] ? 1 : 0.18;
-      g.fillStyle = t.colour;
-      g.beginPath(); g.arc(px, py, 8.5, 0, 7); g.fill();
-      g.fillStyle = '#fff'; g.beginPath(); g.roundRect(px - 6, py - 2.5, 12, 5, 2); g.fill();
-      g.globalAlpha = 1;
+  if (themeId === 'celeste') {
+    if (!pixelStoneSprites) pixelStoneSprites = [buildPixelStoneSprite(0), buildPixelStoneSprite(1)];
+    const rx = Math.round(x / PX_SCALE) * PX_SCALE, ry = Math.round(y / PX_SCALE) * PX_SCALE;
+    g.save(); g.imageSmoothingEnabled = false;
+    g.fillStyle = 'rgba(21,19,38,0.36)'; g.fillRect(rx - 10, ry - 7, 24, 21);
+    if (counting && rank === 0) { g.strokeStyle = '#ffae42'; g.lineWidth = 3; g.strokeRect(rx - 15, ry - 15, 30, 30); }
+    g.drawImage(pixelStoneSprites[s.team], rx - 13.5, ry - 13.5, 27, 27);
+    if (rank > 0) {
+      const ox = rank === 1 ? 12 : -27, oy = rank === 1 ? -18 : -21;
+      g.fillStyle = '#151326'; g.fillRect(rx + ox, ry + oy, 15, 15);
+      g.strokeStyle = '#f6c453'; g.lineWidth = 2; g.strokeRect(rx + ox, ry + oy, 15, 15);
+      drawPixelText(g, `${rank}`, rx + ox + 7.5, ry + oy + 7.5, 1.5, '#f6c453', 'center');
     }
-  };
-  card(0, 356); card(1, 924);
-  // Centre score.
-  g.textAlign = 'center';
-  g.fillStyle = '#ffffff'; g.font = '900 52px system-ui, sans-serif';
-  g.fillText(`${st.total[0]} — ${st.total[1]}`, 790, 56);
-  g.font = '700 14px system-ui, sans-serif';
-  if (st.counting.team >= 0 && st.phase !== 'title') {
-    g.fillStyle = TEAMS[st.counting.team].light;
-    g.fillText(`${TEAMS[st.counting.team].name} counting ${st.counting.points}`, 790, 90);
+    g.restore();
+    return;
+  }
+
+  if (themeId === 'persona') {
+    g.fillStyle = '#0c0c10'; g.beginPath(); g.arc(x + 3.5, y + 3.5, r, 0, Math.PI * 2); g.fill();
   } else {
-    g.fillStyle = '#8fb8dd'; g.fillText('house is empty', 790, 90);
+    g.fillStyle = themeId === 'ori' ? 'rgba(6,16,32,0.48)' : 'rgba(54,42,34,0.28)';
+    g.beginPath(); g.ellipse(x + 2, y + 4, r * 1.05, r * 0.94, 0, 0, Math.PI * 2); g.fill();
+  }
+
+  if (counting) {
+    const pulse = 0.8 + Math.sin(time * 4.5) * 0.2;
+    if (themeId === 'ori') {
+      const gg = g.createRadialGradient(x, y, r * 0.7, x, y, r + 14);
+      gg.addColorStop(0, `rgba(255,226,130,${0.6 * pulse})`); gg.addColorStop(1, 'rgba(255,226,130,0)');
+      g.fillStyle = gg; g.beginPath(); g.arc(x, y, r + 14, 0, Math.PI * 2); g.fill();
+    }
+    g.save(); g.translate(x, y); g.rotate(time * 0.6);
+    g.strokeStyle = themeId === 'persona' ? '#ffd400' : '#e6b850';
+    g.lineWidth = themeId === 'persona' ? 3 : 2;
+    g.setLineDash([7, 5]); g.beginPath(); g.arc(0, 0, r + 5, 0, Math.PI * 2); g.stroke();
+    g.restore();
+  }
+
+  if (themeId === 'persona') {
+    g.fillStyle = '#cfd8e3'; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#0c0c10'; g.lineWidth = 2.6; g.stroke();
+    g.fillStyle = s.team === 0 ? '#e60023' : '#ffd400';
+    g.beginPath(); g.arc(x, y, r * 0.68, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#0c0c10'; g.lineWidth = 1.8; g.stroke();
+    g.fillStyle = '#f7f4ee'; g.beginPath(); g.arc(x - r * 0.24, y - r * 0.24, r * 0.18, 0, Math.PI * 2); g.fill();
+  } else {
+    const body = g.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
+    body.addColorStop(0, '#f4f7f9'); body.addColorStop(0.6, '#b0bdc9'); body.addColorStop(1, '#586674');
+    g.fillStyle = body; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = themeId === 'ori' ? 'rgba(180,242,255,0.7)' : 'rgba(68,54,44,0.65)';
+    g.lineWidth = 1.3; g.stroke();
+    const cap = g.createRadialGradient(x - r * 0.22, y - r * 0.24, r * 0.08, x, y, r * 0.68);
+    cap.addColorStop(0, team.light); cap.addColorStop(0.55, s.team === 0 && themeId === 'gris' ? '#c84f4a' : team.colour); cap.addColorStop(1, team.dark);
+    g.fillStyle = cap; g.beginPath(); g.arc(x, y, r * 0.66, 0, Math.PI * 2); g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.62)';
+    g.beginPath(); g.ellipse(x - r * 0.28, y - r * 0.36, r * 0.26, r * 0.12, -0.65, 0, Math.PI * 2); g.fill();
+  }
+
+  g.save(); g.translate(x, y); g.rotate(s.angle);
+  g.fillStyle = 'rgba(0,0,0,0.34)'; g.beginPath(); g.roundRect(-r * 0.42 + 1, -r * 0.14 + 1.2, r * 0.86, r * 0.3, r * 0.14); g.fill();
+  g.fillStyle = '#faf6ee'; g.beginPath(); g.roundRect(-r * 0.43, -r * 0.14, r * 0.86, r * 0.28, r * 0.14); g.fill();
+  g.fillStyle = team.dark; g.beginPath(); g.roundRect(-r * 0.43, -r * 0.14, r * 0.27, r * 0.28, r * 0.13); g.fill();
+  if (themeId === 'persona') { g.strokeStyle = '#0c0c10'; g.lineWidth = 1.4; g.stroke(); }
+  g.restore();
+
+  if (rank > 0) {
+    const bx = x + r * 0.85, by = y - r * 0.85;
+    g.fillStyle = '#241a14'; g.beginPath(); g.arc(bx, by, 8.8, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#f8d264'; g.lineWidth = 1.8; g.stroke();
+    g.fillStyle = '#ffe9a0'; g.font = 'bold 10px Georgia, serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(`${rank}`, bx, by + 0.5);
   }
 }
 
-function drawBottom(g, st) {
-  panel(g, 24, 612, VIEW.width - 48, 92);
-  g.textBaseline = 'middle'; g.textAlign = 'left';
-  g.fillStyle = '#eaf4ff'; g.font = '700 20px system-ui, sans-serif';
-  g.fillText(st.message, 48, 642);
-  g.fillStyle = '#8fb8dd'; g.font = '500 15px system-ui, sans-serif';
-  g.fillText(st.hint, 48, 674);
+function drawSweeper(g, wxPos, wyPos, dir, side, teamId, time, themeId) {
+  const team = TEAMS[teamId];
+  const scrub = Math.sin(time * 18 + (side > 0 ? 1.1 : 0));
 
-  // Power meter with the draw-weight marker.
-  const mx = 820, my = 640, mw = 380;
-  g.fillStyle = '#9fc3e6'; g.font = '700 13px system-ui, sans-serif'; g.textAlign = 'left';
-  g.fillText('WEIGHT', mx, my - 16);
-  const grad = g.createLinearGradient(mx, 0, mx + mw, 0);
-  grad.addColorStop(0, '#37b24d'); grad.addColorStop(0.55, '#f5b921'); grad.addColorStop(1, '#e23b3b');
-  g.fillStyle = 'rgba(255,255,255,0.14)';
-  g.beginPath(); g.roundRect(mx, my, mw, 18, 9); g.fill();
-  if (st.powerShown > 0) {
-    g.fillStyle = grad;
-    g.beginPath(); g.roundRect(mx, my, mw * st.powerShown, 18, 9); g.fill();
+  if (themeId === 'celeste') {
+    g.save(); g.imageSmoothingEnabled = false;
+    const rx = Math.round(wxPos / PX_SCALE) * PX_SCALE, ry = Math.round(wyPos / PX_SCALE) * PX_SCALE;
+    g.fillStyle = 'rgba(21,19,38,0.34)'; g.fillRect(rx - 9, ry - 6, 18, 15);
+    g.fillStyle = team.colour; g.fillRect(rx - 6, ry - 6, 12, 12);
+    g.fillStyle = '#edf7ff'; g.fillRect(rx - 3, ry - 3, 6, 6);
+    g.fillStyle = '#ffae42'; g.fillRect(rx + 9, ry + side * 6 + Math.round(scrub) * 3, 6, 9);
+    g.restore();
+    return;
   }
-  const drawX = mx + mw * st.drawMark;
-  g.strokeStyle = '#fff'; g.lineWidth = 2.5;
-  g.beginPath(); g.moveTo(drawX, my - 5); g.lineTo(drawX, my + 23); g.stroke();
-  g.fillStyle = '#cfe6fa'; g.font = '600 12px system-ui, sans-serif'; g.textAlign = 'center';
-  g.fillText('draw weight', drawX, my + 38);
-  // Handle / curl indicator.
-  g.textAlign = 'right'; g.font = '700 15px system-ui, sans-serif'; g.fillStyle = '#eaf4ff';
-  const handle = st.spin === 0 ? 'handle: straight' : st.spin > 0 ? 'handle: in-turn ↷' : 'handle: out-turn ↶';
-  g.fillText(handle, mx + mw, my - 16);
+
+  g.save(); g.translate(wxPos, wyPos); g.rotate(dir); g.scale(1, side);
+  g.fillStyle = themeId === 'persona' ? '#0c0c10' : 'rgba(28,36,48,0.28)';
+  g.beginPath(); g.ellipse(themeId === 'persona' ? 2.5 : 0, 2.5, 16, 11, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#202836';
+  g.beginPath(); g.ellipse(-6, -5, 6, 3.2, 0.15, 0, Math.PI * 2); g.ellipse(2, 5, 6, 3.2, -0.1, 0, Math.PI * 2); g.fill();
+  g.fillStyle = themeId === 'ori' ? '#2c7e9c' : (themeId === 'gris' ? '#c85b52' : team.colour);
+  g.beginPath(); g.roundRect(-9, -11, 18, 22, 8); g.fill();
+  if (themeId === 'persona') { g.strokeStyle = '#0c0c10'; g.lineWidth = 2.2; g.stroke(); }
+  g.fillStyle = themeId === 'ori' ? '#ffe285' : '#f8f2e4'; g.fillRect(-3.5, -10.5, 3.4, 21);
+
+  const bhX = 11 + scrub * 1.5, bhY = 23 + scrub * 7;
+  g.strokeStyle = themeId === 'ori' ? '#d8fbff' : '#5c4636'; g.lineWidth = 3; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(-2, -1); g.lineTo(bhX, bhY); g.stroke();
+  g.save(); g.translate(bhX, bhY); g.rotate(0.16);
+  // Heated sweeping supercharge bloom right under oscillating broom pad!
+  const bloom = g.createRadialGradient(0, 0, 2, 0, 0, 18);
+  bloom.addColorStop(0, themeId === 'ori' ? 'rgba(130,250,255,0.65)' : 'rgba(255,244,200,0.65)');
+  bloom.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = bloom; g.beginPath(); g.arc(0, 0, 18, 0, Math.PI * 2); g.fill();
+  g.fillStyle = themeId === 'ori' ? '#92f8ff' : '#e6b84a';
+  g.beginPath(); g.roundRect(-9, -4, 18, 8, 3); g.fill();
+  g.strokeStyle = '#0c0c10'; g.lineWidth = themeId === 'persona' ? 2 : 1; g.stroke();
+  g.restore();
+
+  g.fillStyle = themeId === 'ori' ? '#f6f2e8' : team.dark;
+  g.beginPath(); g.arc(-0.5, 0.2, 6.2, 0, Math.PI * 2); g.fill();
+  if (themeId === 'persona') { g.strokeStyle = '#0c0c10'; g.lineWidth = 1.8; g.stroke(); }
+  g.fillStyle = '#fff8ec'; g.beginPath(); g.arc(-2.5, 0.2, 2.2, 0, Math.PI * 2); g.fill();
+  g.restore();
+}
+
+function drawAimGuide(g, guide, themeId, spin) {
+  if (!guide || guide.length < 2) return;
+  g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
+  g.beginPath(); g.moveTo(sx(guide[0].x), sy(guide[0].y));
+  for (let i = 1; i < guide.length; i++) g.lineTo(sx(guide[i].x), sy(guide[i].y));
+
+  if (themeId === 'ori') {
+    g.strokeStyle = 'rgba(116,248,255,0.38)'; g.lineWidth = 8; g.stroke();
+    g.strokeStyle = '#fff6d0'; g.lineWidth = 2.4; g.setLineDash([7, 7]); g.stroke();
+  } else if (themeId === 'persona') {
+    g.strokeStyle = '#0c0c10'; g.lineWidth = 5; g.setLineDash([8, 6]); g.stroke();
+    g.strokeStyle = '#ffd400'; g.lineWidth = 2.6; g.stroke();
+  } else {
+    g.strokeStyle = 'rgba(92,74,58,0.32)'; g.lineWidth = 4.2; g.setLineDash([6, 6]); g.stroke();
+    g.strokeStyle = '#fff8ea'; g.lineWidth = 2.2; g.stroke();
+  }
+  g.setLineDash([]);
+
+  const end = guide[guide.length - 1];
+  const ex = sx(end.x), ey = sy(end.y), er = STONE.radius * SCALE;
+  g.fillStyle = themeId === 'ori' ? 'rgba(116,248,255,0.28)' : 'rgba(255,248,220,0.32)';
+  g.beginPath(); g.arc(ex, ey, er, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = themeId === 'ori' ? '#ffe285' : '#0c0c10'; g.lineWidth = 2.2; g.stroke();
+
+  const lbl = spin > 0 ? 'IN-TURN ↷' : spin < 0 ? 'OUT-TURN ↶' : 'STRAIGHT';
+  const lx = ex - 48, ly = ey - er - 24;
+  g.font = 'bold 10px Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = themeId === 'ori' ? 'rgba(8,18,36,0.88)' : 'rgba(255,248,230,0.9)';
+  const tw = g.measureText(lbl).width + 12;
+  g.beginPath(); g.roundRect(lx - tw / 2, ly - 8, tw, 16, 4); g.fill();
+  g.fillStyle = themeId === 'ori' ? '#ffe285' : '#0c0c10'; g.fillText(lbl, lx, ly + 0.5);
+  g.restore();
 }
 
 export function draw(g, st) {
-  if (!iceLayer) iceLayer = buildIce();
-  g.drawImage(iceLayer, 0, 0);
+  const themeId = themeForState(st);
+  const world = getWorldCanvas(themeId, sx, sy, SCALE);
+  g.save();
+  g.imageSmoothingEnabled = themeId !== 'celeste';
+  g.drawImage(world, 0, 0, VIEW.width, VIEW.height);
+  g.restore();
 
-  // Brush trail: polished streaks where sweeping happened.
-  for (const mark of st.trail) {
-    const a = Math.max(0, 1 - mark.age / 14);
-    g.strokeStyle = `rgba(255,255,255,${0.8 * a})`;
-    g.lineWidth = 17; g.lineCap = 'round';
-    g.beginPath(); g.moveTo(sx(mark.x1), sy(mark.y1)); g.lineTo(sx(mark.x2), sy(mark.y2)); g.stroke();
-    g.strokeStyle = `rgba(120,180,230,${0.35 * a})`; g.lineWidth = 5;
-    g.beginPath(); g.moveTo(sx(mark.x1), sy(mark.y1)); g.lineTo(sx(mark.x2), sy(mark.y2)); g.stroke();
+  if (themeId === 'celeste') {
+    const topY = sy(-SHEET.halfWidth);
+    g.save(); g.imageSmoothingEnabled = false;
+    drawPixelText(g, 'HOG', Math.round(sx(SHEET.hogX)), topY - 9, 1.3, '#edf7ff', 'center');
+    drawPixelText(g, 'HOUSE', Math.round(sx(SHEET.teeX)), topY - 9, 1.3, '#f6c453', 'center');
+    drawPixelText(g, 'BACK', Math.round(sx(SHEET.backX)), topY - 9, 1.3, '#84c5e8', 'center');
+    g.restore();
   }
 
-  // Aim guide: dotted predicted path.
-  if (st.guide && st.guide.length > 1) {
-    for (let i = 0; i < st.guide.length; i += 2) {
-      const p = st.guide[i];
-      const fade = 1 - i / st.guide.length;
-      g.fillStyle = `rgba(20,70,140,${0.25 + 0.55 * fade})`;
-      g.beginPath(); g.arc(sx(p.x), sy(p.y), 3.4, 0, 7); g.fill();
-    }
-    const end = st.guide[st.guide.length - 1];
-    g.strokeStyle = 'rgba(20,70,140,0.8)'; g.lineWidth = 2;
-    g.beginPath(); g.arc(sx(end.x), sy(end.y), STONE.radius * SCALE, 0, 7); g.stroke();
+  drawSidelines(g, st, themeId);
+
+  // Full 5-stage Throw & Glide VFX!
+  drawSweptTrail(g, st.trail, themeId, sx, sy);
+  drawReleaseBursts(g, st.releases, themeId, sx, sy);
+  drawMotionTrails(g, st.motionTrail, themeId, sx, sy, SCALE);
+  if (st.guide && st.guide.length > 1) drawAimGuide(g, st.guide, themeId, st.spin);
+  drawChargeVortex(g, st, themeId, sx, sy, SCALE);
+
+  const countingList = (st.counting && st.counting.counting) ? st.counting.counting : [];
+  const rankMap = new Map();
+  if (st.phase === 'scored') countingList.forEach((id, i) => rankMap.set(id, i + 1));
+  const countingIds = new Set(countingList);
+
+  for (const s of st.stones) {
+    if (!s.out) drawStone(g, s, themeId, countingIds.has(s.id), rankMap.get(s.id) || 0, st.time);
   }
 
-  const countingIds = new Set(st.counting.counting);
-  for (const s of st.stones) if (!s.out) drawStone(g, s, countingIds.has(s.id));
-
-  // Sweepers flank the running stone while brushing.
   if (st.sweeping && st.running) {
     const s = st.running;
-    drawSweeper(g, sx(s.x) + 26, sy(s.y) - 30, s.team, st.time, 1);
-    drawSweeper(g, sx(s.x) + 26, sy(s.y) + 38, s.team, st.time + 0.4, 1);
-  }
-  // Ice spray particles.
-  for (const p of st.particles) {
-    g.fillStyle = `rgba(255,255,255,${Math.max(0, 1 - p.age / p.life)})`;
-    g.beginPath(); g.arc(sx(p.x), sy(p.y), p.r, 0, 7); g.fill();
-  }
-
-  drawHUD(g, st);
-  drawBottom(g, st);
-
-  if (st.phase === 'title') {
-    g.fillStyle = 'rgba(6,16,32,0.55)'; g.fillRect(0, 0, VIEW.width, VIEW.height);
-    panel(g, 290, 168, 700, 384, 'rgba(9,22,42,0.94)');
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillStyle = '#f5b921'; g.font = '800 19px system-ui, sans-serif';
-    g.fillText('🥌  ONE END · EIGHT STONES EACH · WINNER TAKES THE END', 640, 214);
-    g.fillStyle = '#ffffff'; g.font = '900 64px system-ui, sans-serif';
-    g.fillText('BUTTON & BROOM', 640, 272);
-    g.fillStyle = '#bcd9f5'; g.font = '500 19px system-ui, sans-serif';
-    const lines = [
-      'You throw red with the hammer — the last stone of the end.',
-      'Aim with the mouse · hold to charge weight · release to deliver',
-      'Q / E set the handle (curl) · hold mouse or SPACE to sweep',
-      'Sweeping makes the stone run farther and straighter.',
-      'Closest stone to the button scores; count every stone that beats theirs.',
-    ];
-    lines.forEach((line, i) => g.fillText(line, 640, 332 + i * 32));
-    const pulse = 0.75 + Math.sin(st.time * 3.2) * 0.25;
-    g.fillStyle = `rgba(245,185,33,${pulse})`; g.font = '800 24px system-ui, sans-serif';
-    g.fillText('CLICK OR PRESS SPACE TO PLAY', 640, 512);
+    const spd = Math.hypot(s.vx || 0, s.vy || 0);
+    const dir = spd > 0.05 ? Math.atan2(s.vy, s.vx) : 0;
+    const fx = Math.cos(dir), fy = Math.sin(dir), nx = -fy, ny = fx;
+    const bx = sx(s.x) + fx * 28, by = sy(s.y) + fy * 28;
+    drawSweeper(g, bx - nx * 31, by - ny * 31, dir, 1, s.team, st.time, themeId);
+    drawSweeper(g, bx + nx * 31, by + ny * 31, dir, -1, s.team, st.time, themeId);
   }
 
-  if (st.phase === 'scored' && st.result) {
-    g.fillStyle = 'rgba(6,16,32,0.5)'; g.fillRect(0, 0, VIEW.width, VIEW.height);
-    panel(g, 340, 216, 600, 288, 'rgba(9,22,42,0.95)');
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    const r = st.result;
-    g.font = '900 52px system-ui, sans-serif';
-    g.fillStyle = r.team === 0 ? '#7ee787' : r.team === 1 ? '#ffb3a7' : '#eaf4ff';
-    g.fillText(r.team < 0 ? 'BLANK END' : r.team === 0 ? `YOU SCORE ${r.points}!` : `RIVAL SCORES ${r.points}`, 640, 292);
-    g.fillStyle = '#bcd9f5'; g.font = '500 19px system-ui, sans-serif';
-    g.fillText(r.team < 0
-      ? 'No stone in the house. The hammer stays with you.'
-      : `${TEAMS[r.team].name === 'YOU' ? 'Your' : "The rival's"} ${r.points} stone${r.points > 1 ? 's' : ''} beat${r.points > 1 ? '' : 's'} everything they had in the house.`, 640, 348);
-    g.fillStyle = '#ffffff'; g.font = '800 30px system-ui, sans-serif';
-    g.fillText(`FINAL   YOU ${st.total[0]} — ${st.total[1]} RIVAL`, 640, 404);
-    const pulse = 0.75 + Math.sin(st.time * 3.2) * 0.25;
-    g.fillStyle = `rgba(245,185,33,${pulse})`; g.font = '800 21px system-ui, sans-serif';
-    g.fillText('CLICK FOR A REMATCH', 640, 462);
-  }
+  drawImpactsAndParticles(g, st, themeId, sx, sy);
+  drawVictoryBeams(g, st, themeId, sx, sy);
+
+  // Global atmospheric lighting pass unifies background, ice, stones & VFX!
+  drawAtmosphere(g, st, themeId);
+
+  drawHUD(g, st, themeId);
+  if (st.phase === 'title') drawTitleOverlay(g, st, themeId);
+  if (st.phase === 'scored' && st.result) drawScoredOverlay(g, st, themeId, sx, sy);
 }

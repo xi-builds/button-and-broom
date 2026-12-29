@@ -23,8 +23,8 @@ export const STONE = {
 };
 
 export const TEAMS = [
-  { id: 0, name: 'YOU', colour: '#e23b3b', dark: '#8f1d1d', light: '#ff8a7a' },
-  { id: 1, name: 'RIVAL', colour: '#f5b921', dark: '#9a6d05', light: '#ffd970' },
+  { id: 0, name: 'YOU', colour: '#d92632', dark: '#7a0e19', light: '#ff7a82' },
+  { id: 1, name: 'RIVAL', colour: '#f0ae18', dark: '#8a5700', light: '#ffe17d' },
 ];
 
 export const STONES_PER_TEAM = 8;

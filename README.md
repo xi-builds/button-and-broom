@@ -1,5 +1,7 @@
 # button-and-broom
 
+![Button & Broom — GRIS Watercolor cover with Ori Spirit, P5 Pop-Noir and Celeste Summit editions below](screenshots/1-cover.jpg)
+
 [![make.fun · best-curling-game-20261228-2125](https://make.fun/badge/best-curling-game-20261228-2125.svg)](https://make.fun/bounty/best-curling-game-20261228-2125?utm_source=github&utm_medium=readme&utm_campaign=best-curling-game-20261228-2125)
 [![rank](https://make.fun/badge/best-curling-game-20261228-2125/xi-builds/button-and-broom/rank.svg)](https://make.fun/bounty/best-curling-game-20261228-2125/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-curling-game-20261228-2125)
 [![reward](https://make.fun/badge/best-curling-game-20261228-2125/xi-builds/button-and-broom/reward.svg)](https://make.fun/bounty/best-curling-game-20261228-2125?utm_source=github&utm_medium=readme&utm_campaign=best-curling-game-20261228-2125)
@@ -11,6 +13,12 @@
 - Sweeping with visible brush trails and sweepers: the stone runs farther and straighter
 - Real scoring: closest stone to the button counts, every stone that beats the opponent's best
 - Synthesised WebAudio sound (granite rumble, takeout clack, brush swishes), no files, no network
+
+The HUD runs along the top of the sheet: end and edition at top-left, stones remaining for YOU and RIVAL, the score in the centre, and the hammer marker beside "YOU" showing last-stone advantage.
+
+![Aiming in the Ori Spirit edition](screenshots/2-aim.jpg)
+![Takeout in the P5 Pop-Noir edition](screenshots/3-takeout.jpg)
+![Final score in the Celeste Summit edition](screenshots/4-score.jpg)
 
 ## How to play
 
